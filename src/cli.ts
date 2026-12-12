@@ -61,7 +61,7 @@ export function agentTargetPath(agent: AgentId): string {
   return claudeSettingsPath();
 }
 
-export const CLI_VERSION = '0.1.0';
+export const CLI_VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 function resolveBinPath(): string {
   return fileURLToPath(new URL('../bin/refluent', import.meta.url));
