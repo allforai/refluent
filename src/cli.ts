@@ -140,18 +140,17 @@ function printHelp(): void {
   out('  refluent install [--yes|--no]      authorize hooks and check the analysis endpoint');
   out('  refluent install --agent <id>       target claude-code (default), codex or pi');
   out('  refluent uninstall [--agent <id>]   remove the hooks (or the Pi extension)');
-  out('  refluent overlay install|uninstall  floating macOS panel instead of the terminal status line');
+  out('  refluent overlay install|uninstall  floating macOS panel');
   out('  refluent overlay test               pop up a sample suggestion (drag it to place it)');
   out('  refluent settings [show]           show switches and real enablement state');
   out('  refluent settings set <key> <val>  change a switch');
   out('  refluent settings set model-endpoint <url>   analysis base URL, stored locally');
   out('  refluent settings set model <id>             analysis model id, stored locally');
   out('  refluent settings set model-api-key-env <VAR> read the API key from this env var');
-  out('  refluent settings set statusline-original off  drop your own sentence from the status line');
   out('  refluent settings set overlay-duration 20      seconds the overlay stays (6|12|20|30|60)');
   out('  refluent settings reset            restore defaults');
   out('  refluent review                    answer due production questions');
-  out('  refluent hook <name> [--agent <id>] hook entrypoint (user-prompt-submit|session-start|statusline)');
+  out('  refluent hook <name> [--agent <id>] hook entrypoint (user-prompt-submit|session-start)');
   out('  refluent analyze-job <id> [--agent <id>] run one queued analysis job');
   out('');
   out(`Local data: ${dbPath()}`);
@@ -197,7 +196,6 @@ async function installCommand(args: string[]): Promise<number> {
     settingsPath,
     binPath: resolveBinPath(),
     agent,
-    overlayInstalled: fs.existsSync(defaultOverlayPaths().plist),
   });
   out('');
   for (const message of report.messages) out(`  ${message}`);
@@ -291,8 +289,7 @@ async function settingsCommand(args: string[]): Promise<number> {
       out('  no analysis yet');
     }
     out('');
-    out('Quiet mode overrides statusLine suggestions and the session-start notice.');
-    out('statusline-original=auto drops your own sentence on Pi (shared footer) and keeps it elsewhere.');
+    out('Quiet mode overrides overlay suggestions and the session-start notice.');
     out('Commands: refluent settings set <key> <value> | refluent settings reset');
   }
   db.close();
@@ -382,8 +379,8 @@ async function reviewCommand(): Promise<number> {
 async function hookCommand(args: string[]): Promise<number> {
   const { agent, rest } = readAgentArg(args);
   const name = rest[0];
-  if (name !== 'user-prompt-submit' && name !== 'session-start' && name !== 'statusline') {
-    fail('usage: refluent hook <user-prompt-submit|session-start|statusline> [--agent <id>]');
+  if (name !== 'user-prompt-submit' && name !== 'session-start') {
+    fail('usage: refluent hook <user-prompt-submit|session-start> [--agent <id>]');
     return 1;
   }
   return runHook(name as HookName, agent);
@@ -411,7 +408,6 @@ export function overlayOptions(): OverlayInstallOptions {
     binPath: resolveBinPath(),
     uid: process.getuid?.() ?? 0,
     dataDirOverride: override && override.length > 0 ? override : null,
-    claudeSettingsPath: claudeSettingsPath(),
   };
 }
 
@@ -445,7 +441,7 @@ async function overlayCommand(args: string[]): Promise<number> {
   const db = openDatabase();
   try {
     if (sub === 'install' || sub === 'uninstall') {
-      const result = sub === 'install' ? installOverlay(db, overlayOptions()) : uninstallOverlay(db, overlayOptions());
+      const result = sub === 'install' ? installOverlay(overlayOptions()) : uninstallOverlay(db, overlayOptions());
       for (const line of result.messages) {
         if (result.ok) out(`  ${line}`);
         else fail(line);

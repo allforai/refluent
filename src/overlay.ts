@@ -1,7 +1,7 @@
 import type { DatabaseType } from './db.js';
 import { nowIso } from './config.js';
 import { getLastAnalysisResult, getSetting, quietModeOn, setSetting } from './settings.js';
-import { cutToWidth, isFresh, latestSuggestion, type Suggestion } from './statusline.js';
+import { cutToWidth, isFresh, latestSuggestion, type Suggestion } from './suggestion.js';
 
 /**
  * Decisions for the floating overlay. Everything here is synchronous and reads or writes
@@ -9,7 +9,7 @@ import { cutToWidth, isFresh, latestSuggestion, type Suggestion } from './status
  * this stays testable against an in-memory database.
  */
 
-/** The panel is wider than a terminal row, but no field may grow without bound. */
+/** Limit the size of each text field sent to the overlay. */
 export const OVERLAY_FIELD_MAX_COLUMNS = 300;
 
 export const LAST_SHOWN_ID_KEY = 'overlay-last-shown-id';
@@ -145,7 +145,7 @@ export function nextOverlayMessage(db: DatabaseType, now: Date = new Date()): Sh
   const last = getLastAnalysisResult(db);
   const storedId = getSetting(db, LAST_SHOWN_ID_KEY);
   if (!storedId) {
-    // First poll ever: what already exists was seen on the status line, not news.
+    // First poll ever: skip suggestions that predate the overlay.
     setSetting(db, LAST_SHOWN_ID_KEY, String(suggestion?.instanceId ?? 0));
     if (last?.outcome === 'failed') setSetting(db, LAST_FAILURE_AT_KEY, last.at);
     return null;

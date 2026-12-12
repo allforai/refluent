@@ -76,13 +76,11 @@ describe('install: each agent gets a target that fits its platform', () => {
     const saved = JSON.parse(fs.readFileSync(hooksPath, 'utf8')) as any;
     expect(JSON.stringify(saved.hooks.UserPromptSubmit)).toContain('--agent codex');
     expect(JSON.stringify(saved.hooks.SessionStart)).toContain('--agent codex');
-    // Codex has no injectable status line, so we must not write one.
     expect('statusLine' in saved).toBe(false);
     expect(JSON.stringify(saved.hooks.PostToolUse)).toContain('/opt/mine.sh');
     expect(verifyAgentHookConfig(hooksPath, 'codex')).toBe(true);
     expect(fs.existsSync(`${hooksPath}.refluent-backup`)).toBe(true);
     // The message tells the user where suggestions will appear instead.
-    expect(report.messages.join('\n')).toContain('no status line');
   });
 
   it('uninstall removes only the refluent Codex entries', async () => {
@@ -128,7 +126,7 @@ describe('install: each agent gets a target that fits its platform', () => {
     expect(verifyPiExtension(extensionsDir)).toBe(true);
     const source = fs.readFileSync(path.join(extensionsDir, 'refluent.ts'), 'utf8');
     expect(source).toContain('before_agent_start');
-    expect(source).toContain('setStatus');
+    expect(source).not.toMatch(/setStatus|setInterval|statusline/);
     expect(source).toContain('/x/bin/refluent');
     expect(source).toContain('"--agent", "pi"');
     expect(report.messages.join('\n')).toContain('Restart Pi');

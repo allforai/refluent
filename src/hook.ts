@@ -1,4 +1,4 @@
-import { execSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dbPath } from './config.js';
 import { openDatabase, type DatabaseType } from './db.js';
@@ -7,12 +7,9 @@ import { captureMessage, runAnalysis } from './capture.js';
 import { analysisClientFor } from './analysis/http.js';
 import type { AnalysisClient } from './analysis/types.js';
 import { renderDueNotice } from './review.js';
-import { renderStatusline, statuslineBudgetFor } from './statusline.js';
-import { detectTerminalWidth } from './terminal-width.js';
 import { DEFAULT_AGENT, agentSource, normalizePromptPayload, type AgentId } from './agents.js';
-import { wrappedStatusLineCommand } from './install.js';
 
-export type HookName = 'user-prompt-submit' | 'session-start' | 'statusline';
+export type HookName = 'user-prompt-submit' | 'session-start';
 
 export interface HookResult {
   /** stdout for the hook. Always '' for capture, which is how the message is left byte-for-byte. */
@@ -28,26 +25,8 @@ export interface HookDeps {
   client?: AnalysisClient;
   spawnDetached?: (jobId: number) => void;
   inlineAnalysis?: boolean;
-  /** Runs the user's wrapped statusLine command with the hook input on stdin. */
-  runStatusCommand?: (command: string, input: string) => string;
-  /** Injected for tests; null means "no terminal width known". */
-  terminalColumns?: number | null;
   /** Which agent is capturing; decides the recorded origin of a knowledge point. */
   agent?: AgentId;
-}
-
-function runStatusCommand(command: string, input: string): string {
-  try {
-    return execSync(command, {
-      input,
-      encoding: 'utf8',
-      timeout: 2000,
-      shell: '/bin/sh',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch {
-    return '';
-  }
 }
 
 async function readStream(stream: NodeJS.ReadableStream): Promise<string> {
@@ -138,38 +117,6 @@ export async function handleSessionStart(inputText: string, deps: HookDeps): Pro
   }
 }
 
-/**
- * statusLine: the user's own statusLine output (if refluent wrapped one), then
- * at most one refluent line. Read-only; never triggers analysis.
- */
-export async function handleStatusline(inputText: string, deps: HookDeps): Promise<HookResult> {
-  const lines: string[] = [];
-  try {
-    const wrapped = wrappedStatusLineCommand(deps.db);
-    if (wrapped) {
-      const own = (deps.runStatusCommand ?? runStatusCommand)(wrapped, inputText).replace(/\s+$/, '');
-      if (own) lines.push(own);
-    }
-  } catch {
-    // The wrapped command is best-effort; refluent's own line still renders.
-  }
-  try {
-    // Claude Code truncates an over-wide status line instead of wrapping, so the
-    // line is fitted to the pane it will be rendered into. Pi shares its footer row
-    // with other statuses, so its budget is capped (see statuslineBudgetFor).
-    const agent = deps.agent ?? DEFAULT_AGENT;
-    const columns = deps.terminalColumns === undefined ? detectTerminalWidth() : deps.terminalColumns;
-    const line = renderStatusline(deps.db, new Date(), {
-      maxColumns: statuslineBudgetFor(agent, columns ?? null),
-      agent,
-    });
-    if (line) lines.push(line);
-  } catch {
-    // Silent by design.
-  }
-  return { stdout: lines.length > 0 ? `${lines.join('\n')}\n` : '', exitCode: 0 };
-}
-
 export function spawnAnalysisJob(jobId: number, agent: AgentId = DEFAULT_AGENT): void {
   try {
     const bin = fileURLToPath(new URL('../bin/refluent', import.meta.url));
@@ -192,9 +139,7 @@ export async function runHook(name: HookName, agent: AgentId = DEFAULT_AGENT): P
   const result =
     name === 'user-prompt-submit'
       ? await handleUserPromptSubmit(inputText, deps)
-      : name === 'session-start'
-        ? await handleSessionStart(inputText, deps)
-        : await handleStatusline(inputText, deps);
+      : await handleSessionStart(inputText, deps);
   if (result.stdout) process.stdout.write(result.stdout);
   db.close();
   return result.exitCode;

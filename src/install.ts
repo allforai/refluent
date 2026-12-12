@@ -28,8 +28,6 @@ export interface InstallOptions {
   binPath: string;
   env?: NodeJS.ProcessEnv;
   agent?: AgentId;
-  /** The overlay shows suggestions, so Claude Code's statusLine is left to the user. */
-  overlayInstalled?: boolean;
 }
 
 export interface InstallReport {
@@ -61,12 +59,11 @@ export function hookCommands(
   nodePath: string,
   binPath: string,
   agent: AgentId = DEFAULT_AGENT,
-): { capture: string; sessionStart: string; statusline: string } {
+): { capture: string; sessionStart: string } {
   const suffix = ` --agent ${agent}`;
   return {
     capture: `${nodePath} ${binPath} hook user-prompt-submit${suffix}`,
     sessionStart: `${nodePath} ${binPath} hook session-start${suffix}`,
-    statusline: `${nodePath} ${binPath} hook statusline${suffix}`,
   };
 }
 
@@ -91,21 +88,11 @@ function withoutRefluent(entries: unknown): unknown[] {
   return entries.filter((entry) => !JSON.stringify(entry).includes('refluent'));
 }
 
-function isRefluentEntry(value: unknown): boolean {
-  return JSON.stringify(value ?? null).includes('refluent');
-}
-
-export interface HookConfigWrite {
-  /** The user's own statusLine that refluent now wraps, or null if there was none. */
-  previousStatusLine: Record<string, unknown> | null;
-}
-
 /**
  * Merges the refluent hook registration into an agent's hook file. The shape is
  * the same for Claude Code (`~/.claude/settings.json`) and Codex
  * (`~/.codex/hooks.json`): `{hooks: {Event: [{hooks: [{type, command}]}]}}`, with
- * the same event names. Only Claude Code gets a statusLine, because only Claude
- * Code has a command-driven status line to own; Codex's is a built-in toggle.
+ * the same event names.
  * The original file is copied once to `<settings>.refluent-backup`.
  */
 export function writeAgentHookConfig(
@@ -113,24 +100,15 @@ export function writeAgentHookConfig(
   nodePath: string,
   binPath: string,
   agent: AgentId = DEFAULT_AGENT,
-  ownStatusLine = true,
-): HookConfigWrite {
+  db?: DatabaseType,
+): void {
   const settings = readSettingsFile(settingsPath);
   const commands = hookCommands(nodePath, binPath, agent);
   const backupPath = `${settingsPath}.refluent-backup`;
   if (fs.existsSync(settingsPath) && !fs.existsSync(backupPath)) {
     fs.copyFileSync(settingsPath, backupPath);
   }
-  let previousStatusLine: Record<string, unknown> | null = null;
-  const claimsStatusLine = agentDefinition(agent).hasInjectableStatusline && ownStatusLine;
-  if (claimsStatusLine) {
-    const existing = settings.statusLine;
-    previousStatusLine =
-      existing && typeof existing === 'object' && !isRefluentEntry(existing)
-        ? (existing as Record<string, unknown>)
-        : null;
-  }
-
+  if (db && agent === 'claude-code') restoreLegacyStatusLine(db, settings);
   const hooks = (settings.hooks && typeof settings.hooks === 'object' ? settings.hooks : {}) as Record<
     string,
     unknown
@@ -144,25 +122,20 @@ export function writeAgentHookConfig(
     { hooks: [{ type: 'command', command: commands.sessionStart }] },
   ];
   settings.hooks = hooks;
-  if (claimsStatusLine) {
-    settings.statusLine = { type: 'command', command: commands.statusline };
-  }
 
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  return { previousStatusLine };
 }
 
 /** Claude Code keeps its own name for the same write, for existing callers and tests. */
-export function writeHookConfig(settingsPath: string, nodePath: string, binPath: string): HookConfigWrite {
+export function writeHookConfig(settingsPath: string, nodePath: string, binPath: string): void {
   return writeAgentHookConfig(settingsPath, nodePath, binPath, 'claude-code');
 }
 
-/** Removes every refluent entry and puts back the user's own statusLine, if one was wrapped. */
 export function removeAgentHookConfig(
   settingsPath: string,
-  restoreStatusLine: Record<string, unknown> | null,
-  agent: AgentId = DEFAULT_AGENT,
+  db: DatabaseType,
+  agent: AgentId,
 ): void {
   if (!fs.existsSync(settingsPath)) return;
   const settings = readSettingsFile(settingsPath);
@@ -177,22 +150,22 @@ export function removeAgentHookConfig(
   // user already had are preserved above and keep the key alive.
   if (Object.keys(hooks).length > 0) settings.hooks = hooks;
   else delete settings.hooks;
-  if (agentDefinition(agent).hasInjectableStatusline && isRefluentEntry(settings.statusLine)) {
-    if (restoreStatusLine) settings.statusLine = restoreStatusLine;
-    else delete settings.statusLine;
-  }
+  if (agent === 'claude-code') restoreLegacyStatusLine(db, settings);
   fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
 }
 
-/** Claude Code keeps its own name for the same removal, for existing callers and tests. */
-export function removeHookConfig(settingsPath: string, restoreStatusLine: Record<string, unknown> | null): void {
-  removeAgentHookConfig(settingsPath, restoreStatusLine, 'claude-code');
+// Upgrade only: undo the wrapper written by older Claude Code installations.
+function restoreLegacyStatusLine(db: DatabaseType, settings: Record<string, unknown>): void {
+  const line = settings.statusLine as { command?: unknown } | undefined;
+  if (typeof line?.command !== 'string' ||
+      !/(?:^|[\/\s])refluent hook statusline(?: --agent claude-code)?$/.test(line.command)) return;
+  const previous = storedWrappedStatusLine(db);
+  if (previous) settings.statusLine = previous;
+  else delete settings.statusLine;
 }
 
-export const WRAPPED_STATUSLINE_KEY = 'wrapped_statusline';
-
 function storedWrappedStatusLine(db: DatabaseType): Record<string, unknown> | null {
-  const raw = getSetting(db, WRAPPED_STATUSLINE_KEY) ?? '';
+  const raw = getSetting(db, 'wrapped_statusline') ?? '';
   try {
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
@@ -201,58 +174,7 @@ function storedWrappedStatusLine(db: DatabaseType): Record<string, unknown> | nu
   }
 }
 
-/**
- * Hands Claude Code's statusLine back while the overlay shows suggestions: the user's own
- * wrapped statusLine, or none at all. A refluent statusLine with nothing to print still
- * costs the pane an empty row. Returns whether the file changed.
- */
-export function releaseStatusLine(db: DatabaseType, settingsPath: string): boolean {
-  if (!fs.existsSync(settingsPath)) return false;
-  const settings = readSettingsFile(settingsPath);
-  if (!isRefluentEntry(settings.statusLine)) return false;
-  const restore = storedWrappedStatusLine(db);
-  if (restore) settings.statusLine = restore;
-  else delete settings.statusLine;
-  fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  return true;
-}
-
-/**
- * Takes Claude Code's statusLine back for refluent when the overlay goes away, wrapping
- * whatever statusLine the user has by then. Only where refluent's hooks are installed.
- */
-export function claimStatusLine(db: DatabaseType, settingsPath: string, nodePath: string, binPath: string): boolean {
-  if (!fs.existsSync(settingsPath)) return false;
-  const settings = readSettingsFile(settingsPath);
-  if (!isRefluentEntry((settings.hooks as Record<string, unknown> | undefined)?.UserPromptSubmit)) return false;
-  if (isRefluentEntry(settings.statusLine)) return false;
-  const existing = settings.statusLine;
-  setSetting(db, WRAPPED_STATUSLINE_KEY, existing && typeof existing === 'object' ? JSON.stringify(existing) : '');
-  settings.statusLine = { type: 'command', command: hookCommands(nodePath, binPath, 'claude-code').statusline };
-  fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  return true;
-}
-
-/** The wrapped statusLine command, if any; the refluent statusLine runs it first. */
-export function wrappedStatusLineCommand(db: DatabaseType): string | null {
-  const raw = getSetting(db, WRAPPED_STATUSLINE_KEY) ?? '';
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as { command?: unknown };
-    return typeof parsed.command === 'string' && parsed.command.length > 0 ? parsed.command : null;
-  } catch {
-    return null;
-  }
-}
-
 export function runUninstall(db: DatabaseType, settingsPath: string, agent: AgentId = DEFAULT_AGENT): string[] {
-  const raw = getSetting(db, WRAPPED_STATUSLINE_KEY) ?? '';
-  let restore: Record<string, unknown> | null = null;
-  try {
-    restore = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
-  } catch {
-    restore = null;
-  }
   if (agentDefinition(agent).capture === 'extension') {
     const removed = removePiExtension(settingsPath);
     setSetting(db, 'hook_installed', 'false');
@@ -263,17 +185,11 @@ export function runUninstall(db: DatabaseType, settingsPath: string, agent: Agen
       'Your knowledge points are kept; delete the data directory to remove them.',
     ];
   }
-  removeAgentHookConfig(settingsPath, restore, agent);
+  removeAgentHookConfig(settingsPath, db, agent);
   setSetting(db, 'hook_installed', 'false');
   setSetting(db, 'hook_seen_at', '');
-  setSetting(db, WRAPPED_STATUSLINE_KEY, '');
   return [
     `Removed the refluent hooks from: ${settingsPath}`,
-    agentDefinition(agent).hasInjectableStatusline
-      ? restore
-        ? 'Restored your previous statusLine.'
-        : 'Removed the refluent statusLine.'
-      : 'Left the status line alone: this agent has no injectable status line.',
     'Your knowledge points are kept; delete the data directory to remove them.',
   ];
 }
@@ -281,17 +197,12 @@ export function runUninstall(db: DatabaseType, settingsPath: string, agent: Agen
 export function verifyAgentHookConfig(
   settingsPath: string,
   agent: AgentId = DEFAULT_AGENT,
-  ownStatusLine = true,
 ): boolean {
   try {
     const settings = readSettingsFile(settingsPath);
     const json = JSON.stringify(settings);
-    const needsStatusline = agentDefinition(agent).hasInjectableStatusline && ownStatusLine;
-    return (
-      json.includes('refluent') &&
-      json.includes('UserPromptSubmit') &&
-      json.includes('SessionStart') &&
-      (!needsStatusline || json.includes('statusline'))
+    return ['user-prompt-submit', 'session-start'].every(name =>
+      json.includes(` hook ${name} --agent ${agent}`),
     );
   } catch {
     return false;
@@ -457,31 +368,11 @@ export async function runInstall(db: DatabaseType, options: InstallOptions): Pro
     const written = writePiExtension(options.settingsPath, nodePath, options.binPath);
     registered = verifyPiExtension(options.settingsPath);
     messages.push(`Wrote the Pi extension to: ${written}`);
-    messages.push('Restart Pi so it loads the extension; it captures your outgoing prompts and shows the suggestion in Pi\'s status bar.');
+    messages.push('Restart Pi to load the capture extension.');
   } else {
-    const ownStatusLine = !options.overlayInstalled;
-    // A stale refluent statusLine from before the overlay is handed back first, so the
-    // rewrite below does not have to know about it.
-    if (!ownStatusLine && definition.hasInjectableStatusline) releaseStatusLine(db, options.settingsPath);
-    const { previousStatusLine } = writeAgentHookConfig(options.settingsPath, nodePath, options.binPath, agent, ownStatusLine);
-    if (previousStatusLine) {
-      setSetting(db, WRAPPED_STATUSLINE_KEY, JSON.stringify(previousStatusLine));
-      messages.push('Your existing statusLine is kept: refluent runs it and adds its own line below.');
-    }
-    registered = verifyAgentHookConfig(options.settingsPath, agent, ownStatusLine);
-    messages.push(
-      definition.hasInjectableStatusline && ownStatusLine
-        ? `Wrote the UserPromptSubmit and SessionStart hooks and the statusLine to: ${options.settingsPath}`
-        : `Wrote the UserPromptSubmit and SessionStart hooks to: ${options.settingsPath}`,
-    );
-    if (definition.hasInjectableStatusline && !ownStatusLine) {
-      messages.push('Suggestions pop up in the overlay, so the statusLine is left to you.');
-    }
-    if (!definition.hasInjectableStatusline) {
-      messages.push(
-        `${definition.label} has no status line refluent can render into, so suggestions are captured now and read later with \`refluent review\`.`,
-      );
-    }
+    writeAgentHookConfig(options.settingsPath, nodePath, options.binPath, agent, db);
+    registered = verifyAgentHookConfig(options.settingsPath, agent);
+    messages.push(`Wrote the UserPromptSubmit and SessionStart hooks to: ${options.settingsPath}`);
     if (agent === 'codex') {
       messages.push(
         'Codex runs only hooks it has trusted: the first time it sees this one it asks you to approve it, and `codex exec` needs that approval too (or --dangerously-bypass-hook-trust in automation).',
@@ -538,9 +429,7 @@ function apiKeyStatus(db: DatabaseType, env: NodeJS.ProcessEnv): ApiKeyStatus {
  */
 export function installSummary(report: InstallReport, definition: AgentDefinition): string[] {
   if (!report.installed || report.endpoint.status !== 'ready') return [];
-  const firstSuggestion = definition.hasInjectableStatusline
-    ? `send your next message in ${definition.label} to see the first suggestion.`
-    : `your ${definition.label} messages are captured; read the suggestions with \`refluent review\`.`;
+  const firstSuggestion = `run \`refluent overlay install\` if needed, then send your next message in ${definition.label} to see the first suggestion.`;
   const { status, envName } = report.apiKey;
   if (status === 'missing') {
     return [

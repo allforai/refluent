@@ -2,17 +2,6 @@ import type { WriteSource } from './write-path.js';
 
 /**
  * The coding agents refluent can capture from.
- *
- * Capture and display are separate concerns, because the platforms differ:
- *
- * - `claude-code` has command hooks *and* an injectable status line, so it is
- *   the only agent where refluent can own the line it wraps.
- * - `codex` has command hooks with the same event names and payload shape as
- *   Claude Code (`~/.codex/hooks.json`), but its `status_line` is a built-in
- *   boolean — nothing can be injected into its TUI.
- * - `pi` has no hook file at all; a personal extension sees the outgoing prompt
- *   (`before_agent_start`) and can render into Pi's *keyed* status bar, which is
- *   the one status surface several tools can share.
  */
 export type AgentId = 'claude-code' | 'codex' | 'pi';
 
@@ -25,8 +14,6 @@ export interface AgentDefinition {
   label: string;
   /** How this agent receives capture: a hook file, or an extension we write. */
   capture: 'hooks-file' | 'extension';
-  /** Whether the agent has a status line refluent can render into. */
-  hasInjectableStatusline: boolean;
   /** What a stored knowledge point records as its origin. */
   source: WriteSource;
 }
@@ -36,21 +23,18 @@ const DEFINITIONS: Record<AgentId, AgentDefinition> = {
     id: 'claude-code',
     label: 'Claude Code',
     capture: 'hooks-file',
-    hasInjectableStatusline: true,
     source: 'claude-code:UserPromptSubmit',
   },
   codex: {
     id: 'codex',
     label: 'Codex',
     capture: 'hooks-file',
-    hasInjectableStatusline: false,
     source: 'codex:UserPromptSubmit',
   },
   pi: {
     id: 'pi',
     label: 'Pi',
     capture: 'extension',
-    hasInjectableStatusline: true,
     source: 'pi:before-agent-start',
   },
 };

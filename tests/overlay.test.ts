@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb, seedPoint, lastInstanceId } from './helpers.js';
 import type { DatabaseType } from '../src/db.js';
 import { getSetting, setLastAnalysisResult, setPreference, setSetting } from '../src/settings.js';
-import { STATUSLINE_TTL_MS } from '../src/statusline.js';
+import { cutToWidth, SUGGESTION_TTL_MS } from '../src/suggestion.js';
 import {
   HEARTBEAT_KEY,
   LAST_SHOWN_ID_KEY,
@@ -67,7 +67,7 @@ describe('overlay: what is new', () => {
   it('skips a suggestion older than the freshness window but advances past it', () => {
     prime();
     seedPoint(db, { canonicalForm: 'old' });
-    const later = new Date(Date.now() + STATUSLINE_TTL_MS + 1000);
+    const later = new Date(Date.now() + SUGGESTION_TTL_MS + 1000);
     expect(nextOverlayMessage(db, later)).toBeNull();
     expect(getSetting(db, LAST_SHOWN_ID_KEY)).toBe(String(lastInstanceId(db)));
   });
@@ -115,10 +115,15 @@ describe('overlay: what is new', () => {
 });
 
 describe('overlay: payload', () => {
-  it('drops the reason of a translation, as the status line does', () => {
+  it('drops the reason of a translation', () => {
     prime();
     seedPoint(db, { canonicalForm: 'translate', issueClass: 'chinese_translation', rewrite: 'Rename it.', reason: 'translated' });
     expect(nextOverlayMessage(db)).toMatchObject({ label: '', reason: '' });
+  });
+
+  it('keeps wide text within the overlay budget without splitting a code placeholder', () => {
+    expect(cutToWidth('中文测试', 5)).toBe('中文…');
+    expect(cutToWidth('Fix [code] today', 8)).toBe('Fix…');
   });
 
   it('strips control characters and caps every field', () => {

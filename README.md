@@ -5,16 +5,17 @@
 **Improve your written English from the prompts you already send to coding agents.**
 
 You write to Claude Code, Codex or Pi in English (or in Chinese) all day. refluent reads
-each message in the background, and when a sentence could be better it shows you one line:
+each message in the background, and when a sentence could be better a floating panel shows a rewrite and a short explanation:
 
 ```
-refluent: Please help me check this code whether has bug. → Please check whether this code has a bug. (语法错误: Keep statement order after "whether".)
+Please check whether this code has a bug.
+Keep statement order after "whether".
 ```
 
 Write in Chinese and you get the idiomatic English instead:
 
 ```
-refluent: 帮我看看这个登录 bug 为什么一直失败 → Can you help me look into why this login bug keeps failing? (中文→英文)
+Can you help me look into why this login bug keeps failing?
 ```
 
 Each correction becomes a knowledge point, and `refluent review` later asks you to produce
@@ -29,13 +30,11 @@ it yourself — so the English sticks without a separate study session.
 ## Who it's for
 
 Developers who are not native English speakers — especially Chinese speakers — and who
-spend their day writing to a coding agent. The issue labels are in Chinese
-(`语法错误`, `中式夹英`, `Chinglish 搭配`, `语域语气`, `中文→英文`); the suggestions and
-reasons are in English.
+spend their day writing to a coding agent. The overlay shows suggestions and explanations in English.
 
 ## Quick start
 
-Requires **macOS**, **Node.js >= 22**, and an API key for an OpenAI-compatible
+Requires **macOS**, **Node.js >= 22**, Xcode Command Line Tools (swiftc), and an API key for an OpenAI-compatible
 endpoint. The example uses [OpenRouter](https://openrouter.ai).
 
 ```sh
@@ -45,6 +44,7 @@ refluent settings set model-endpoint https://openrouter.ai/api/v1
 refluent settings set model openai/gpt-4o-mini
 refluent settings set model-api-key-env OPENROUTER_API_KEY   # the *name* of the variable
 refluent install                            # adds the Claude Code hooks
+refluent overlay install
 ```
 
 Restart Claude Code and send a message.
@@ -59,8 +59,7 @@ There is nothing to remember during a conversation:
 
 - **Every message you send** is captured and filtered. Code, logs, stack traces, bare
   commands and short imperatives are dropped before anything reaches the model.
-- **The status line** shows at most one suggestion, below your own status line if you have
-  one. A suggestion expires after 15 minutes.
+- **One shared overlay** shows a rewrite and a short reason. Click to see your original.
 - **A new session** tells you how many review items are due. The notice is shown to you
   only and never injected into the agent's context.
 - **`refluent review`** asks production questions drawn from your own sentences —
@@ -80,9 +79,7 @@ Analysis model (what the hook really resolves):
 ```
 
 ```sh
-refluent settings set quiet-mode on              # suppress every terminal output
-refluent settings set statusline-suggestion off  # no suggestion on the status line
-refluent settings set statusline-original off    # drop your own sentence from the line
+refluent settings set quiet-mode on              # mute the overlay and session reminders
 refluent settings reset                          # switches only; model config is kept
 ```
 
@@ -109,19 +106,16 @@ refluent install --agent pi
 |---|---|---|---|
 | capture | `UserPromptSubmit` hook | `UserPromptSubmit` hook | `before_agent_start` extension |
 | written to | `~/.claude/settings.json` | `$CODEX_HOME/hooks.json` | `~/.pi/agent/extensions/refluent.ts` |
-| suggestion shown in | status line (wrapped, never replaced) | — (use `refluent review` or the overlay) | Pi's status bar, under its own key |
 
-- **Claude Code**: `install` asks for consent, merges the hooks, wraps your existing
-  `statusLine`, and keeps a one-time backup at `settings.json.refluent-backup`.
+- **Claude Code** asks for consent during installation. Refluent merges the hooks and saves a backup at `settings.json.refluent-backup`.
 - **Codex** reads its hooks from `CODEX_HOME`, not the literal `~/.codex`, so managers that
   run Codex with a per-account home work too. Existing hooks are kept and the file is backed
   up. Codex asks you to trust the hook the first time it sees it.
-- **Pi** gets a small extension. Restart Pi to load it. Your own sentence is left out of
-  Pi's shared status bar unless you set `statusline-original on`.
+- **Pi** gets a small extension. Restart Pi to load it.
 
 ## Floating overlay
 
-Instead of a status row in every agent pane, suggestions can pop up in one small floating
+Suggestions from all three agents appear in a single floating
 panel over whatever app you are in. It never takes keyboard focus and fades after 12
 seconds — hover to keep it, click to see your original sentence, drag to move it.
 
@@ -129,14 +123,14 @@ seconds — hover to keep it, click to see your original sentence, drag to move 
 refluent overlay install     # needs Xcode command line tools (swiftc)
 refluent overlay test        # show a sample, then drag it into place
 refluent settings set overlay-duration 20   # 6 | 12 | 20 | 30 | 60 seconds
-refluent overlay uninstall   # removes it and brings the status line back
+refluent overlay uninstall   # stop and remove the overlay
 ```
 
 The overlay also pops up when analysis fails for a reason you have to fix — no model
 configured, a rejected key, or a request refused with HTTP 4xx. Timeouts and other
 transient failures stay quiet and show up in `refluent settings`.
 
-Installing the overlay turns `statusline-suggestion` off; uninstalling turns it back on.
+When upgrading from a version with terminal suggestions, rerun `refluent install --agent <id>` for Claude Code or Pi and restart that agent to update its integration.
 
 ## Data and privacy
 
@@ -151,10 +145,11 @@ Installing the overlay turns `statusline-suggestion` off; uninstalling turns it 
 ## Uninstall
 
 ```sh
+refluent overlay uninstall
 refluent uninstall
 ```
 
-Removes every refluent hook and restores the status line you had before. Knowledge points
+This removes the overlay and the default Claude Code hooks. Knowledge points
 are kept; delete `~/.refluent` to remove them too.
 
 ## Known limits
@@ -166,8 +161,6 @@ are kept; delete `~/.refluent` to remove them too.
 - **macOS only.** Linux and Windows are not supported.
 - **`[code]` placeholders** can make a review question read oddly when the original sentence
   was mostly code.
-- Claude Code cuts an over-wide status line with `…`; refluent fits the line to the pane
-  width when it can detect it.
 
 ## Development
 
@@ -184,7 +177,7 @@ npm run typecheck
 The hooks point at the checkout, so keep it in place while refluent is installed.
 
 See [docs/development.md](docs/development.md) for end-to-end verification, sandboxed
-hook testing, model benchmarks and how the status line is fitted to narrow panes.
+hook testing and model benchmarks.
 
 ## License
 

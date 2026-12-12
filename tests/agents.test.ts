@@ -17,11 +17,7 @@ describe('agents: one capture contract, three adapters', () => {
     expect(parseAgentId(undefined)).toBeNull();
   });
 
-  it('knows which agents can render a status line', () => {
-    // Codex's status_line is a built-in toggle; nothing can be injected into it.
-    expect(agentDefinition('codex').hasInjectableStatusline).toBe(false);
-    expect(agentDefinition('claude-code').hasInjectableStatusline).toBe(true);
-    expect(agentDefinition('pi').hasInjectableStatusline).toBe(true);
+  it('uses an extension for Pi', () => {
     expect(agentDefinition('pi').capture).toBe('extension');
     expect(AGENT_IDS).toEqual(['claude-code', 'codex', 'pi']);
   });

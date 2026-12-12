@@ -4,11 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from './helpers.js';
 import type { DatabaseType } from '../src/db.js';
-import { getSetting, setPreference, setSetting } from '../src/settings.js';
+import { getSetting, setSetting } from '../src/settings.js';
 import { LAST_SHOWN_ID_KEY } from '../src/overlay.js';
 import {
   OVERLAY_LABEL,
-  PREV_STATUSLINE_KEY,
   buildPlist,
   installOverlay,
   uninstallOverlay,
@@ -60,7 +59,6 @@ function options(): OverlayInstallOptions {
     dataDirOverride: null,
     platform: 'darwin',
     sleep: (ms) => slept.push(ms),
-    claudeSettingsPath: path.join(tmp, 'claude', 'settings.json'),
   };
 }
 
@@ -80,44 +78,39 @@ afterEach(() => {
 });
 
 describe('overlay install', () => {
-  it('compiles, writes the LaunchAgent, starts it and turns the terminal line off', () => {
-    const result = installOverlay(db, options());
+  it('compiles, writes the LaunchAgent, starts it', () => {
+    const result = installOverlay(options());
     expect(result.ok).toBe(true);
     expect(calls).toContain(`xcrun swiftc -O -swift-version 5 /repo/overlay/RefluentOverlay.swift -o ${options().paths.binary}`);
     expect(calls).toContain(`launchctl bootstrap gui/501 ${options().paths.plist}`);
     expect(fs.existsSync(options().paths.plist)).toBe(true);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('off');
-    expect(getSetting(db, PREV_STATUSLINE_KEY)).toBe('on');
   });
 
   it('stops before changing anything when swiftc is missing', () => {
     failing.add('xcrun --find swiftc');
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(false);
     expect(result.messages.join('\n')).toContain('xcode-select --install');
     expect(fs.existsSync(options().paths.plist)).toBe(false);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
     expect(calls.some((c) => c.startsWith('launchctl'))).toBe(false);
   });
 
   it('stops before writing the LaunchAgent when compilation fails', () => {
     failing.add('xcrun swiftc');
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(false);
     expect(fs.existsSync(options().paths.plist)).toBe(false);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
   });
 
-  it('leaves the terminal line alone when launchctl cannot start it', () => {
+  it('reports failure when launchctl cannot start it', () => {
     failing.add('launchctl bootstrap');
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(false);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
   });
 
   it('waits for the old agent to be torn down before starting the new one', () => {
     stillLoaded = 3;
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(true);
     const bootstrapAt = calls.findIndex((c) => c.startsWith('launchctl bootstrap'));
     const prints = calls.slice(0, bootstrapAt).filter((c) => c === `launchctl print gui/501/${OVERLAY_LABEL}`);
@@ -127,87 +120,28 @@ describe('overlay install', () => {
 
   it('retries a bootstrap that lost the teardown race', () => {
     bootstrapRaces = 1;
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(true);
     expect(calls.filter((c) => c.startsWith('launchctl bootstrap'))).toHaveLength(2);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('off');
   });
 
-  it('gives up after the retry and leaves the terminal line alone', () => {
+  it('gives up after the retry', () => {
     bootstrapRaces = 5;
-    const result = installOverlay(db, options());
+    const result = installOverlay(options());
     expect(result.ok).toBe(false);
     expect(calls.filter((c) => c.startsWith('launchctl bootstrap'))).toHaveLength(2);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
   });
 
   it('refuses outside macOS', () => {
-    const result = installOverlay(db, { ...options(), platform: 'linux' });
+    const result = installOverlay({ ...options(), platform: 'linux' });
     expect(result.ok).toBe(false);
     expect(calls).toEqual([]);
-  });
-
-  it('keeps the original status-line value when installed twice', () => {
-    setPreference(db, 'statusline-suggestion', 'on');
-    installOverlay(db, options());
-    installOverlay(db, options());
-    expect(getSetting(db, PREV_STATUSLINE_KEY)).toBe('on');
-    uninstallOverlay(db, options());
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
-  });
-
-  it('restores an original value of off', () => {
-    setPreference(db, 'statusline-suggestion', 'off');
-    installOverlay(db, options());
-    uninstallOverlay(db, options());
-    expect(getSetting(db, 'statusline-suggestion')).toBe('off');
-  });
-});
-
-describe('overlay: Claude Code status row', () => {
-  function claudeSettings(content: Record<string, unknown>): string {
-    const file = options().claudeSettingsPath!;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(content), 'utf8');
-    return file;
-  }
-  const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
-  const refluentHooks = {
-    UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node /x/bin/refluent hook user-prompt-submit' }] }],
-  };
-
-  it('install removes the empty refluent status row, uninstall brings it back', () => {
-    const file = claudeSettings({
-      hooks: refluentHooks,
-      statusLine: { type: 'command', command: 'node /x/bin/refluent hook statusline' },
-    });
-    expect(installOverlay(db, options()).ok).toBe(true);
-    expect(read(file).statusLine).toBeUndefined();
-    expect(uninstallOverlay(db, options()).ok).toBe(true);
-    expect(read(file).statusLine.command).toBe('/usr/local/bin/node /repo/bin/refluent hook statusline --agent claude-code');
-  });
-
-  it('does not touch Claude Code settings when the install fails', () => {
-    const file = claudeSettings({
-      hooks: refluentHooks,
-      statusLine: { type: 'command', command: 'node /x/bin/refluent hook statusline' },
-    });
-    failing.add('launchctl bootstrap');
-    bootstrapRaces = 0;
-    expect(installOverlay(db, options()).ok).toBe(false);
-    expect(read(file).statusLine.command).toContain('refluent');
-  });
-
-  it('works without any Claude Code settings file', () => {
-    expect(installOverlay(db, options()).ok).toBe(true);
-    expect(uninstallOverlay(db, options()).ok).toBe(true);
-    expect(fs.existsSync(options().claudeSettingsPath!)).toBe(false);
   });
 });
 
 describe('overlay uninstall', () => {
   it('stops the agent, removes its files and resets the cursor', () => {
-    installOverlay(db, options());
+    installOverlay(options());
     setSetting(db, LAST_SHOWN_ID_KEY, '7');
     const result = uninstallOverlay(db, options());
     expect(result.ok).toBe(true);
@@ -215,13 +149,11 @@ describe('overlay uninstall', () => {
     expect(fs.existsSync(options().paths.plist)).toBe(false);
     expect(fs.existsSync(options().paths.binary)).toBe(false);
     expect(getSetting(db, LAST_SHOWN_ID_KEY)).toBe('');
-    expect(getSetting(db, PREV_STATUSLINE_KEY)).toBe('');
   });
 
   it('is harmless when nothing was installed', () => {
     failing.add('launchctl bootout');
     expect(uninstallOverlay(db, options()).ok).toBe(true);
-    expect(getSetting(db, 'statusline-suggestion')).toBe('on');
   });
 });
 

@@ -76,16 +76,6 @@ describe('settings: enablement reflects the real hook state', () => {
     expect(getSetting(db, 'quiet-mode')).toBe('off');
   });
 
-  it('accepts auto/on/off for statusline-original and nothing else', () => {
-    expect(setPreference(db, 'statusline-original', 'on').ok).toBe(true);
-    expect(setPreference(db, 'statusline-original', 'off').ok).toBe(true);
-    expect(setPreference(db, 'statusline-original', 'auto').ok).toBe(true);
-    expect(getSetting(db, 'statusline-original')).toBe('auto');
-
-    const rejected = setPreference(db, 'statusline-original', 'yes');
-    expect(rejected.ok).toBe(false);
-    expect(getSetting(db, 'statusline-original')).toBe('auto');
-  });
 });
 
 describe('settings: settings report shows real hook and endpoint liveness', () => {
@@ -144,6 +134,22 @@ describe('install: authorization, hook file and loaded state', () => {
     expect(effectiveCaptureEnabled(db).reason).toBe('hook_not_installed');
   });
 
+  it('restores the legacy Claude wrapper once and keeps custom commands intact', async () => {
+    const settingsPath = path.join(tmpDir, 'settings.json');
+    const options = { consent: true, settingsPath, binPath: '/tmp/bin/refluent', env: {} };
+    const original = { type: 'command', command: '/my/refluent-custom', padding: 0 };
+    const legacy = { type: 'command', command: 'node /tmp/bin/refluent hook statusline --agent claude-code' };
+    fs.writeFileSync(settingsPath, JSON.stringify({ statusLine: legacy }));
+    setSetting(db, 'wrapped_statusline', JSON.stringify(original));
+    await runInstall(db, options);
+    setSetting(db, 'wrapped_statusline', '');
+    await runInstall(db, options);
+    expect(JSON.parse(fs.readFileSync(settingsPath, 'utf8')).statusLine).toEqual(original);
+    fs.writeFileSync(settingsPath, JSON.stringify({ statusLine: legacy }));
+    await runInstall(db, options);
+    expect(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))).not.toHaveProperty('statusLine');
+  });
+
   it('authorized consent writes the hooks and enables capture, but does not claim loaded', async () => {
     const settingsPath = path.join(tmpDir, 'claude', 'settings.json');
     const report = await runInstall(db, {
@@ -161,7 +167,7 @@ describe('install: authorization, hook file and loaded state', () => {
     const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
     expect(JSON.stringify(saved)).toContain('user-prompt-submit');
     expect(JSON.stringify(saved)).toContain('session-start');
-    expect(JSON.stringify(saved)).toContain('statusline');
+    expect(saved).not.toHaveProperty('statusLine');
     expect(verifyHookConfig(settingsPath)).toBe(true);
     expect(effectiveCaptureEnabled(db)).toEqual({ enabled: true, reason: 'hook_installed' });
     expect(hookStatus(db)).toBe('installed_not_loaded');

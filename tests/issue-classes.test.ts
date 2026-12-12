@@ -55,7 +55,7 @@ describe('issue classes: the five classes and their ranking', () => {
     expect(pickHighestIssue([])).toBeNull();
   });
 
-  it('exposes the zh labels used in the status line', () => {
+  it('exposes the zh labels', () => {
     expect(issueClassLabel('grammar_error')).toBe('语法错误');
     expect(issueClassLabel('register_tone')).toBe('语域语气');
     expect(issueClassLabel('chinese_translation')).toBe('中文→英文');

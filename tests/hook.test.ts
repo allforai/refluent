@@ -4,7 +4,6 @@ import type { DatabaseType } from '../src/db.js';
 import { setPreference, setSetting } from '../src/settings.js';
 import {
   handleSessionStart,
-  handleStatusline,
   handleUserPromptSubmit,
   type HookDeps,
 } from '../src/hook.js';
@@ -122,24 +121,6 @@ describe('hook: the outgoing agent message is passed through byte-for-byte', () 
     const result = await handleUserPromptSubmit(input, deps({ spawnDetached }));
     expect(result.queued).toBe(true);
     expect(spawnDetached).toHaveBeenCalledWith(result.jobId);
-  });
-});
-
-describe('hook: status line is read-only and one line', () => {
-  it('renders the latest stored suggestion without triggering analysis', async () => {
-    seedPoint(db, { canonicalForm: 'look into', originalText: 'Can you help me look this bug?' });
-    const result = await handleStatusline('{}', deps());
-    expect(result.stdout.startsWith('refluent: ')).toBe(true);
-    expect(result.stdout.endsWith('\n')).toBe(true);
-    expect(result.stdout.trim().split('\n')).toHaveLength(1);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM analysis_jobs').get()).toEqual({ n: 0 });
-  });
-
-  it('renders nothing when quiet mode is on', async () => {
-    seedPoint(db, { canonicalForm: 'look into', originalText: 'Can you help me look this bug?' });
-    setPreference(db, 'quiet-mode', 'on');
-    const result = await handleStatusline('{}', deps());
-    expect(result.stdout).toBe('');
   });
 });
 

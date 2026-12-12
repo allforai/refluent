@@ -184,7 +184,7 @@ export const ANALYSIS_SYSTEM_PROMPT = [
   '"chinese_code_mixing", "chinese_translation", "grammar_error", "chinglish_collocation", "register_tone",',
   'severity is "high"|"medium"|"low", span is the exact substring to improve, explanation is one short sentence.',
   'rewrite: the more natural full sentence (equals the original when issue is null).',
-  'reason: one short sentence naming why, shown in a terminal status line.',
+  'reason: one short sentence naming why, shown in a floating overlay.',
   'knowledge_point: null, or {kind, canonical_form, explanation, rule_key} where kind is',
   '"expression-unit" or "grammar-rule", canonical_form is the corrected reusable unit',
   '(a word, phrase or rule, never the whole sentence), rule_key is one of',

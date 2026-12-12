@@ -5,13 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseType } from './db.js';
 import { dataDir } from './config.js';
-import { getSetting, setSetting } from './settings.js';
+import { setSetting } from './settings.js';
 import { LAST_SHOWN_ID_KEY, STATUS_KEY } from './overlay.js';
-import { claimStatusLine, releaseStatusLine } from './install.js';
 
 export const OVERLAY_LABEL = 'com.refluent.overlay';
-/** The `statusline-suggestion` value from before the overlay turned it off. */
-export const PREV_STATUSLINE_KEY = 'overlay-prev-statusline-suggestion';
 
 export interface OverlayPaths {
   source: string;
@@ -49,8 +46,6 @@ export interface OverlayInstallOptions {
   platform?: NodeJS.Platform;
   /** Blocking pause between launchctl polls; a test passes a recorder. */
   sleep?: (ms: number) => void;
-  /** Claude Code settings whose refluent statusLine the overlay replaces, if any. */
-  claudeSettingsPath?: string | null;
 }
 
 export interface OverlayInstallResult {
@@ -137,7 +132,7 @@ function restartAgent(options: OverlayInstallOptions): { status: number; output:
   return bootstrap();
 }
 
-export function installOverlay(db: DatabaseType, options: OverlayInstallOptions): OverlayInstallResult {
+export function installOverlay(options: OverlayInstallOptions): OverlayInstallResult {
   if ((options.platform ?? process.platform) !== 'darwin') {
     return { ok: false, messages: ['The overlay is macOS only. Nothing was changed.'] };
   }
@@ -173,22 +168,14 @@ export function installOverlay(db: DatabaseType, options: OverlayInstallOptions)
       ok: false,
       messages: [
         `launchctl could not start the overlay: ${boot.output.trim()}`,
-        'The terminal status line was left unchanged.',
       ],
     };
   }
-  if (!getSetting(db, PREV_STATUSLINE_KEY)) {
-    setSetting(db, PREV_STATUSLINE_KEY, getSetting(db, 'statusline-suggestion') ?? 'on');
-  }
-  setSetting(db, 'statusline-suggestion', 'off');
-  const releasedRow = options.claudeSettingsPath ? releaseStatusLine(db, options.claudeSettingsPath) : false;
   return {
     ok: true,
     messages: [
-      ...(releasedRow ? ['Removed the refluent status row from Claude Code.'] : []),
       `Overlay helper compiled: ${paths.binary}`,
       `LaunchAgent written and started: ${paths.plist}`,
-      'The terminal status line is off; suggestions now pop up in the overlay.',
       'Run `refluent overlay test` to see it and drag it where you want it.',
     ],
   };
@@ -200,20 +187,12 @@ export function uninstallOverlay(db: DatabaseType, options: OverlayInstallOption
   run('launchctl', ['bootout', `gui/${options.uid}/${OVERLAY_LABEL}`]);
   fs.rmSync(paths.plist, { force: true });
   fs.rmSync(paths.binary, { force: true });
-  const previous = getSetting(db, PREV_STATUSLINE_KEY);
-  if (previous) setSetting(db, 'statusline-suggestion', previous);
-  setSetting(db, PREV_STATUSLINE_KEY, '');
-  const claimedRow = options.claudeSettingsPath
-    ? claimStatusLine(db, options.claudeSettingsPath, options.nodePath, options.binPath)
-    : false;
   setSetting(db, LAST_SHOWN_ID_KEY, '');
   setSetting(db, STATUS_KEY, '');
   return {
     ok: true,
     messages: [
       'Overlay stopped and removed.',
-      previous ? `Terminal status line restored to: ${previous}` : 'Terminal status line unchanged.',
-      ...(claimedRow ? ['Put the refluent status row back in Claude Code.'] : []),
     ],
   };
 }

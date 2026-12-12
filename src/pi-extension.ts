@@ -3,9 +3,7 @@
  * `~/.pi/agent/extensions/refluent.ts`.
  *
  * Pi has no hook file, so capture happens here: `before_agent_start` carries the
- * outgoing prompt. The prompt is never modified or delayed — the capture call is
- * detached — and Pi's status bar is keyed, so refluent's line coexists with the
- * lines other extensions set instead of competing for one slot.
+ * outgoing prompt. The prompt is never modified or delayed — the capture call is detached.
  */
 export interface PiExtensionPaths {
   /** Absolute path to the `refluent` bin entrypoint. */
@@ -27,10 +25,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const NODE = ${node};
 const BIN = ${bin};
-const STATUS_KEY = "refluent";
-/** The suggestion expires with the status line's own 15-minute window. */
-const REFRESH_MS = 5000;
-const SUGGESTION_TTL_MS = 15 * 60 * 1000;
 
 function run(args: string[], input?: string): Promise<string> {
   return new Promise((resolve) => {
@@ -68,29 +62,6 @@ function capture(payload: Record<string, unknown>): void {
 }
 
 export default function (pi: ExtensionAPI) {
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let shownAt = 0;
-
-  /** Pi has no UI in print/JSON modes; a status update must never break the run. */
-  function setStatus(ctx: { ui?: { setStatus?: (key: string, text?: string) => void } }, text?: string) {
-    try {
-      ctx.ui?.setStatus?.(STATUS_KEY, text);
-    } catch {
-      // Terminal-only by nature.
-    }
-  }
-
-  async function refresh(ctx: { ui?: { setStatus?: (key: string, text?: string) => void } }) {
-    const line = (await run(["hook", "statusline", "--agent", "pi"])).trimEnd();
-    if (line.length > 0) {
-      setStatus(ctx, line);
-      shownAt = Date.now();
-    } else if (shownAt !== 0 && Date.now() - shownAt > SUGGESTION_TTL_MS) {
-      setStatus(ctx, undefined);
-      shownAt = 0;
-    }
-  }
-
   pi.on("session_start", async (_event, ctx) => {
     const notice = (await run(["hook", "session-start", "--agent", "pi"])).trim();
     if (notice.length > 0) {
@@ -101,21 +72,10 @@ export default function (pi: ExtensionAPI) {
         // A malformed notice is never worth interrupting a session for.
       }
     }
-    if (timer === null) {
-      timer = setInterval(() => void refresh(ctx), REFRESH_MS);
-      timer.unref?.();
-    }
-    void refresh(ctx);
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
     capture({ prompt: event.prompt, session_id: ctx.sessionId ?? null });
-    // The analysis runs detached, so the first refresh has to wait for it.
-    setTimeout(() => void refresh(ctx), 1500);
-  });
-
-  pi.on("agent_end", async (_event, ctx) => {
-    void refresh(ctx);
   });
 }
 `;

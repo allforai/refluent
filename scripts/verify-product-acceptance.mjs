@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 // The rendered column width is asserted exactly, so it comes from the same code the
 // product uses (requires `npm run build`, which the harness already depends on).
-import { displayWidth } from '../dist/statusline.js';
+import { buildShowMessage, nextOverlayMessage } from '../dist/overlay.js';
+import { latestSuggestion } from '../dist/suggestion.js';
 
 const PROJECT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BIN = path.join(PROJECT, 'bin', 'refluent');
@@ -323,11 +324,6 @@ async function main() {
     REFLUENT_MODEL_ENDPOINT: server.endpoint,
     REFLUENT_MODEL: 'fake-model',
     REFLUENT_INLINE_ANALYSIS: '1',
-    // The status line is fitted to the pane it will be rendered into, and this
-    // harness has no pane. Pin the width so the bounded shape below is asserted
-    // deterministically instead of depending on whatever TTY ran the tests; the
-    // fitted shape is asserted separately, with a pinned narrow width.
-    REFLUENT_TERMINAL_COLUMNS: 'off',
   };
 
   // --- First run: install (real consent + hook config + endpoint probe) -------
@@ -347,6 +343,7 @@ async function main() {
     .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
     .all()
     .map((r) => r.name);
+  nextOverlayMessage(db0); // Start polling before the first capture.
   db0.close();
   const hasCatalogTable = tables.some((t) => /lesson|catalog|course|curriculum/i.test(t));
   const surfaces = /no lesson catalog|lesson catalog/i.test(help.stdout);
@@ -400,31 +397,16 @@ async function main() {
     JSON.stringify({ inst1, kp1 }),
   );
 
-  const statusline1 = await run(['hook', 'statusline'], { env });
+  const first = nextOverlayMessage(db);
   record(
-    'suggestion-produced-stored',
-    'node bin/refluent hook statusline',
-    statusline1.code,
-    `stdout="${statusline1.stdout.trim()}"`,
-    statusline1.stdout.includes('→') && statusline1.stdout.includes('look into') ? 'passed' : 'failed',
-    statusline1.stdout,
-  );
-
-  // The same suggestion through Pi: its footer row is shared, so the user's own
-  // sentence is dropped and the line stays inside the capped budget.
-  const piStatusline = await run(['hook', 'statusline', '--agent', 'pi'], { env });
-  record(
-    'pi-statusline-drops-the-original',
-    'node bin/refluent hook statusline --agent pi (same suggestion)',
-    piStatusline.code,
-    `claude-code="${statusline1.stdout.trim()}" pi="${piStatusline.stdout.trim()}"`,
-    statusline1.stdout.includes('→') &&
-    !piStatusline.stdout.includes('→') &&
-    piStatusline.stdout.includes('(') &&
-    displayWidth(piStatusline.stdout.trimEnd()) <= 100
+    'first-suggestion-shown-once',
+    'install, capture one prompt, poll the overlay twice',
+    m1.code,
+    JSON.stringify(first),
+    first?.rewrite.includes('look into') && first.original && first.reason && nextOverlayMessage(db) === null
       ? 'passed'
       : 'failed',
-    piStatusline.stdout,
+    JSON.stringify(first),
   );
 
   // Two more natural-language messages (a grammar error each) so the store has a
@@ -475,26 +457,6 @@ async function main() {
     `knowledge_points=${accum}; review/learning app was never invoked before this read`,
     accum >= 1 ? 'passed' : 'failed',
     String(accum),
-  );
-
-  // --- First-run value without a course --------------------------------------
-  record(
-    'first-value-no-course',
-    'install --yes then one hook message then statusline (no lesson step)',
-    statusline1.code,
-    `after install + 1 captured message the statusLine already shows: "${statusline1.stdout.trim()}"`,
-    statusline1.stdout.includes('→') ? 'passed' : 'failed',
-    statusline1.stdout,
-  );
-
-  // --- At most one lightweight suggestion (original/rewrite/why) -------------
-  record(
-    'one-suggestion-original-rewrite-why',
-    'statusline format + instances-per-job',
-    null,
-    `one instance for job=${inst1.length}; statusline has original→rewrite(reason)=${statusline1.stdout.includes('→') && statusline1.stdout.includes('(')}; model returned 2 issues but stored issue_class=${inst1[0]?.issue_class}`,
-    inst1.length === 1 && statusline1.stdout.includes('→') && statusline1.stdout.includes('(') ? 'passed' : 'failed',
-    statusline1.stdout,
   );
 
   // --- Knowledge point canonical form + review state -------------------------
@@ -582,73 +544,6 @@ async function main() {
     sessionStart.stdout,
   );
 
-  // --- Display budget: the status line stays bounded and keeps its placeholders --
-  // The suggestion is the product's whole value, so it has to survive a narrow pane: the
-  // rendered line is bounded and a redaction placeholder is never cut in half.
-  const longOriginal = `Please ${'x'.repeat(60)} the call at src/db.ts and also check parseArgs() output now`;
-  const placeholderOriginal = `${'[code] and '.repeat(12)}end`;
-  db.prepare(
-    `INSERT INTO instances (analysis_job_id, original_text, rewrite_text, reason, issue_class, source, filter_version, created_at)
-     VALUES (NULL, ?, ?, ?, 'chinglish_collocation', 'refluent:capture', 'filter-v2', ?)`,
-  ).run(
-    longOriginal,
-    'Can you help me look into this bug? I already fixed it, but the test still fails because the parser returns undefined for the empty argument list.',
-    'Mixed Chinese with English; prefer the natural phrasal verb "look into" and keep the sentence in one clause.',
-    new Date().toISOString(),
-  );
-  const longLine = (await run(['hook', 'statusline'], { env })).stdout.trimEnd();
-  db.prepare(
-    `INSERT INTO instances (analysis_job_id, original_text, rewrite_text, reason, issue_class, source, filter_version, created_at)
-     VALUES (NULL, ?, ?, ?, 'chinglish_collocation', 'refluent:capture', 'filter-v2', ?)`,
-  ).run(placeholderOriginal, 'Keep the sentence natural.', 'Chinglish.', new Date().toISOString());
-  const placeholderLine = (await run(['hook', 'statusline'], { env })).stdout.trimEnd();
-  const openedBrackets = (placeholderLine.match(/\[/g) ?? []).length;
-  const completePlaceholders = (placeholderLine.match(/\[code\]/g) ?? []).length;
-  record(
-    'statusline-bounded-and-placeholder-safe',
-    'node bin/refluent hook statusline with a long suggestion and with 12 [code] placeholders',
-    0,
-    `long-line chars=${longLine.length} (narrow 40-col rows=${Math.ceil(longLine.length / 40)}); placeholder-line chars=${placeholderLine.length}; '[' count=${openedBrackets} vs complete '[code]' count=${completePlaceholders}`,
-    longLine.length <= 250 && longLine.includes('→') && openedBrackets === completePlaceholders && !/\[c…/.test(placeholderLine)
-      ? 'passed'
-      : 'failed',
-    `${longLine}\n${placeholderLine}`,
-  );
-
-  // --- Narrow pane: the reason survives instead of being cut off ---------------
-  // Claude Code truncates an over-wide status line with `…` and never wraps, so on a
-  // narrow pane the line must give up the user's own sentence (already in the
-  // transcript) rather than cut the rewrite or the reason.
-  const narrowColumns = 67;
-  const narrowBudget = narrowColumns - 4;
-  // A fresh copy of the same long suggestion, so it is the latest one on the line.
-  db.prepare(
-    `INSERT INTO instances (analysis_job_id, original_text, rewrite_text, reason, issue_class, source, filter_version, created_at)
-     VALUES (NULL, ?, ?, ?, 'chinglish_collocation', 'refluent:capture', 'filter-v2', ?)`,
-  ).run(
-    longOriginal,
-    'Can you help me look into this bug? I already fixed it, but the test still fails because the parser returns undefined for the empty argument list.',
-    'Mixed Chinese with English; prefer the natural phrasal verb "look into" and keep the sentence in one clause.',
-    new Date().toISOString(),
-  );
-  const narrowLine = (
-    await run(['hook', 'statusline'], { env: { ...env, REFLUENT_TERMINAL_COLUMNS: String(narrowColumns) } })
-  ).stdout.trimEnd();
-  const narrowWidth = displayWidth(narrowLine);
-  record(
-    'statusline-fits-a-narrow-pane',
-    `REFLUENT_TERMINAL_COLUMNS=${narrowColumns} node bin/refluent hook statusline (same long suggestion)`,
-    0,
-    `width=${narrowWidth} of ${narrowBudget} columns; original dropped=${!narrowLine.includes('src/db.ts')}; rewrite kept=${narrowLine.includes('Can you help me')}; reason kept=${narrowLine.includes('Mixed Chinese')}; line="${narrowLine}"`,
-    narrowWidth <= narrowBudget &&
-    !narrowLine.includes('src/db.ts') &&
-    narrowLine.includes('Can you help me') &&
-    narrowLine.includes('Mixed Chinese')
-      ? 'passed'
-      : 'failed',
-    narrowLine,
-  );
-
   const reviewRun = await runReviewInteractive(env, [    'Can you help me look this bug in my code',
     'He runs the tests every morning.',
     'went',
@@ -734,18 +629,18 @@ async function main() {
   delete offlineEnv.REFLUENT_MODEL_ENDPOINT;
   delete offlineEnv.REFLUENT_MODEL;
   delete offlineEnv.REFLUENT_INLINE_ANALYSIS;
-  const offlineStatus = await run(['hook', 'statusline'], { env: offlineEnv });
+  const offlineSuggestion = latestSuggestion(db);
   const offlineReview = await run(['review'], { env: offlineEnv, input: 'q\n' });
   const dbFileExists = fs.existsSync(dbFile);
   record(
     'local-offline-readable',
-    'stop model endpoint, unset REFLUENT_MODEL_*, then hook statusline + review',
-    offlineStatus.code,
-    `db file=${dbFile} exists=${dbFileExists}; offline statusline="${offlineStatus.stdout.trim()}"; offline review exit=${offlineReview.code}`,
-    dbFileExists && offlineStatus.code === 0 && offlineStatus.stdout.includes('→') && offlineReview.code === 0
+    'stop model endpoint, unset REFLUENT_MODEL_*, then read suggestion and review',
+    offlineReview.code,
+    `db file=${dbFile} exists=${dbFileExists}; offline review exit=${offlineReview.code}`,
+    dbFileExists && offlineSuggestion?.rewrite && offlineReview.code === 0
       ? 'passed'
       : 'failed',
-    offlineStatus.stdout + '---\n' + offlineReview.stdout,
+    offlineReview.stdout,
   );
 
   db.close();
@@ -876,7 +771,9 @@ async function main() {
   const zhJob = zhDb
     .prepare("SELECT status, skip_reason, filtered_text FROM analysis_jobs WHERE message_id='msg-zh'")
     .get();
-  const zhLine = (await run(['hook', 'statusline'], { env: zhEnv })).stdout.trimEnd();
+  const zhSuggestion = latestSuggestion(zhDb);
+  const zhPanel = zhSuggestion && buildShowMessage(zhDb, zhSuggestion);
+  const zhLine = zhPanel?.rewrite ?? '';
   const zhKp = zhDb
     .prepare('SELECT kind, canonical_form FROM knowledge_points ORDER BY id DESC LIMIT 1')
     .get();
@@ -884,14 +781,15 @@ async function main() {
   await zhServer.close();
   record(
     'chinese-message-becomes-english',
-    'node bin/refluent hook user-prompt-submit with a Chinese-only prompt, then hook statusline',
+    'node bin/refluent hook user-prompt-submit with a Chinese-only prompt, then build the overlay message',
     zhSent.code,
-    `install exit=${zhInstall.code}; job status=${zhJob?.status}; skip_reason=${zhJob?.skip_reason}; filtered="${zhJob?.filtered_text}"; statusline="${zhLine}"; kp=${zhKp?.kind}/${zhKp?.canonical_form}`,
+    `install exit=${zhInstall.code}; job status=${zhJob?.status}; skip_reason=${zhJob?.skip_reason}; filtered="${zhJob?.filtered_text}"; overlay="${zhLine}"; kp=${zhKp?.kind}/${zhKp?.canonical_form}`,
     zhInstall.code === 0 &&
     zhSent.code === 0 &&
     zhJob?.status === 'done' &&
     zhJob?.skip_reason === null &&
-    zhLine.includes('中文→英文') &&
+    zhSuggestion?.issueClass === 'chinese_translation' &&
+    zhPanel?.reason === '' &&
     /[A-Za-z]{3}/.test(zhLine) &&
     zhKp?.kind === 'expression-unit' &&
     typeof zhKp?.canonical_form === 'string'
@@ -916,14 +814,14 @@ async function main() {
   const wrapped = JSON.parse(fs.readFileSync(unSettings, 'utf8'));
   const unUninstall = await run(['uninstall'], { env: unEnv });
   const restored = JSON.parse(fs.readFileSync(unSettings, 'utf8'));
-  const wrappedIsRefluent = String(wrapped?.statusLine?.command ?? '').includes('refluent');
+  const preserved = JSON.stringify(wrapped.statusLine) === JSON.stringify(unOriginal.statusLine);
   const restoredExactly = restored.model === unOriginal.model && restored.statusLine?.command === unOriginal.statusLine.command && !('hooks' in restored);
   record(
     'uninstall-restores-user-settings',
     'node bin/refluent install --yes ; node bin/refluent uninstall (user already had a statusLine)',
     unUninstall.code,
-    `install exit=${unInstall.code}; installed statusLine wraps refluent=${wrappedIsRefluent}; after uninstall model=${restored.model}; statusLine restored=${restored.statusLine?.command === unOriginal.statusLine.command}; 'hooks' key present=${'hooks' in restored}`,
-    unInstall.code === 0 && unUninstall.code === 0 && wrappedIsRefluent && restoredExactly ? 'passed' : 'failed',
+    `install exit=${unInstall.code}; custom statusLine preserved=${preserved}; after uninstall model=${restored.model}; statusLine restored=${restored.statusLine?.command === unOriginal.statusLine.command}; 'hooks' key present=${'hooks' in restored}`,
+    unInstall.code === 0 && unUninstall.code === 0 && preserved && restoredExactly ? 'passed' : 'failed',
     JSON.stringify({ wrapped, restored }),
   );
 
