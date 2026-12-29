@@ -48,9 +48,11 @@ refluent overlay install
 
 重启 Claude Code，发一条消息就能看到效果。
 
-API key 本身永远不会被保存——refluent 按名字到 Claude Code 传给 hook 的环境里去读，
-所以 `OPENROUTER_API_KEY` 必须在 Claude Code 运行的环境里存在。读不到时
-`refluent install` 会告诉你。
+refluent 优先从 agent 的环境变量读取密钥。如果从桌面启动的 agent 读不到密钥，
+请在已设置密钥的终端里运行 `refluent settings keychain save`。
+它会把配置的环境变量值保存到 macOS 钥匙串，仅在已保存的接口地址和变量名匹配时使用。
+SQLite 中不保存密钥。更换密钥后请重新保存。若要删除该条目，请在修改接口地址、
+变量名或删除本地数据之前运行 `refluent settings keychain remove`。
 
 ## 日常使用
 

@@ -49,9 +49,12 @@ refluent overlay install
 
 Restart Claude Code and send a message.
 
-The API key itself is never stored — refluent looks it up by name in the environment
-Claude Code gives its hooks, so `OPENROUTER_API_KEY` must be set where Claude Code runs.
-`refluent install` tells you if it can't reach it.
+Refluent reads the key from the agent environment first. If a GUI agent lacks that
+variable, run `refluent settings keychain save` in a terminal where it is set.
+This copies the configured variable into macOS Keychain for the saved endpoint and
+variable name. SQLite stores no key. Run the command again after rotating the key.
+To delete that entry, run `refluent settings keychain remove` before changing the
+endpoint or variable name or deleting local data.
 
 ## Everyday use
 

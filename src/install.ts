@@ -443,5 +443,5 @@ export function installSummary(report: InstallReport, definition: AgentDefinitio
       `  next           : ${firstSuggestion} If the endpoint needs a key, first run \`refluent settings set model-api-key-env <ENV_VAR>\`.`,
     ];
   }
-  return [`  api key        : read from env ${envName}`, `  next           : ${firstSuggestion}`];
+  return [`  api key        : ${envName ? 'read from env ' + envName : 'macOS Keychain'}`, `  next           : ${firstSuggestion}`];
 }

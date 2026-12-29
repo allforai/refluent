@@ -35,6 +35,7 @@ import {
   MODEL_ENDPOINT_KEY,
   MODEL_KEY,
   isModelSettingKey,
+  configureKeychain,
   resolveModelConfig,
   sanitizedEndpoint,
   setModelSetting,
@@ -147,6 +148,7 @@ function printHelp(): void {
   out('  refluent settings set model-endpoint <url>   analysis base URL, stored locally');
   out('  refluent settings set model <id>             analysis model id, stored locally');
   out('  refluent settings set model-api-key-env <VAR> read the API key from this env var');
+  out('  refluent settings keychain save|remove   manage the fallback for the configured API key');
   out('  refluent settings set overlay-duration 20      seconds the overlay stays (6|12|20|30|60)');
   out('  refluent settings reset            restore defaults');
   out('  refluent review                    answer due production questions');
@@ -214,6 +216,20 @@ async function settingsCommand(args: string[]): Promise<number> {
   const sub = args[0] ?? 'show';
   const json = args.includes('--json');
 
+  if (sub === 'keychain') {
+    const action = args[1];
+    const error = args.length === 2 && (action === 'save' || action === 'remove')
+      ? configureKeychain(db, action)
+      : 'usage: refluent settings keychain save|remove';
+    db.close();
+    if (error) {
+      fail(error);
+      return 1;
+    }
+    out(action === 'save' ? 'macOS Keychain fallback saved and verified.' : 'macOS Keychain fallback removed.');
+    return 0;
+  }
+
   if (sub === 'set') {
     const key = args[1];
     const value = args[2];
@@ -277,7 +293,7 @@ async function settingsCommand(args: string[]): Promise<number> {
     out('Analysis model (what the hook really resolves):');
     out(`  endpoint       : ${report.model.endpoint}${report.model.endpointSource ? ` (source: ${report.model.endpointSource})` : ''}`);
     out(`  model          : ${report.model.model ?? '(not set)'}${report.model.modelSource ? ` (source: ${report.model.modelSource})` : ''}`);
-    out(`  api key        : ${report.model.apiKeyEnvName ? `read from env ${report.model.apiKeyEnvName}` : report.model.apiKeyEnvNameConfigured ? `env ${report.model.apiKeyEnvNameConfigured} is empty or unset` : 'not configured'}`);
+    out(`  api key        : ${report.model.fromKeychain ? 'macOS Keychain' : report.model.apiKeyEnvName ? `read from env ${report.model.apiKeyEnvName}` : report.model.apiKeyEnvNameConfigured ? `env ${report.model.apiKeyEnvNameConfigured} is empty or unset` : 'not configured'}`);
     out('');
     out('Last analysis result (read-only):');
     if (report.lastAnalysis) {
@@ -309,6 +325,7 @@ export interface SettingsReport {
     model: string | null;
     endpointSource: string | null;
     modelSource: string | null;
+    fromKeychain: boolean;
     apiKeyEnvName: string | null;
     apiKeyEnvNameConfigured: string | null;
   };
@@ -343,6 +360,7 @@ export function buildSettingsReport(
       model: model.model,
       endpointSource: model.endpointSource,
       modelSource: model.modelSource,
+      fromKeychain: model.fromKeychain,
       apiKeyEnvName: model.apiKeyEnvName,
       apiKeyEnvNameConfigured: model.apiKeyEnvNameConfigured,
     },

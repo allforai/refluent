@@ -1,3 +1,4 @@
+import { keychainService, readKeychain, saveKeychain, deleteKeychain } from './keychain.js';
 import type { ModelEnv } from './config.js';
 import type { DatabaseType } from './db.js';
 import { getSetting, setSetting } from './settings.js';
@@ -12,10 +13,8 @@ import { getSetting, setSetting } from './settings.js';
  * "analysis unavailable" with no way to see that nothing was configured.
  *
  * The endpoint and model are not secrets, so they are persisted locally and
- * resolved at every entrypoint (hook, review, analyze-job). The API key is
- * never stored: it is read from `REFLUENT_MODEL_API_KEY`, or from the
- * environment variable named by the `model-api-key-env` setting, so a key that
- * already lives in the agent's environment can be reused in place.
+ * resolved at every entrypoint (hook, review, analyze-job). API keys stay out of SQLite. An opt-in Keychain entry can
+ * supply the key when a GUI agent lacks the configured environment variable.
  */
 
 export const MODEL_ENDPOINT_KEY = 'model-endpoint';
@@ -39,6 +38,7 @@ export interface ResolvedModelConfig {
   modelSource: ConfigSource | null;
   /** Name of the environment variable the key was read from; never the value. */
   apiKeyEnvName: string | null;
+  fromKeychain: boolean;
   /** Where the key would be looked up even when it is currently unset. */
   apiKeyEnvNameConfigured: string | null;
 }
@@ -124,6 +124,23 @@ function stored(db: DatabaseType, key: ModelSettingKey): string | null {
   return value && value.length > 0 ? value : null;
 }
 
+export function configureKeychain(db: DatabaseType, action: 'save' | 'remove', env = process.env): string | null {
+  const endpoint = normalizeEndpoint(stored(db, MODEL_ENDPOINT_KEY));
+  const variable = stored(db, MODEL_API_KEY_ENV_KEY);
+  if (!endpoint || !variable) return 'Set model-endpoint and model-api-key-env first.';
+  const service = keychainService(endpoint, variable);
+  if (action === 'save') {
+    const key = env[variable]?.trim();
+    if (!key) return `${variable} is empty or unset in this shell.`;
+    if (!saveKeychain(service, key)) return 'Could not save and verify the key in macOS Keychain.';
+    setSetting(db, service, 'enabled');
+  } else {
+    if (!deleteKeychain(service)) return 'Could not remove the key from macOS Keychain.';
+    setSetting(db, service, '');
+  }
+  return null;
+}
+
 /**
  * Effective configuration for this process. Environment variables win over
  * stored settings so a one-off `REFLUENT_MODEL=... refluent review` still
@@ -156,7 +173,17 @@ export function resolveModelConfig(
     }
   }
 
+  let fromKeychain = false;
+  if (!apiKey && endpoint && endpoint === storedEndpoint && configuredKeyEnv) {
+    const service = keychainService(endpoint, configuredKeyEnv);
+    if (getSetting(db, service) === 'enabled') {
+      apiKey = readKeychain(service);
+      fromKeychain = !!apiKey;
+    }
+  }
+
   return {
+    fromKeychain,
     env: endpoint && model ? { endpoint, model, apiKey } : null,
     endpoint,
     model,
